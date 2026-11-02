@@ -6,35 +6,43 @@ const fs = require('fs'); //read and write files
 const jwt = require('jsonwebtoken'); //json web token for authentication
 
 const PORT = 3000;
-const SECRET = process.env.SECRET || 'mysecretkey'; //secret key for
+const SECRET = process.env.SECRET || 'mysecretkey'; //secret key
+
+REQ_URL = (req.url === '/' || req.url === '/login') ? true : false; //check if url is / or /login
+POST = (req.method === 'POST') ? true : false; //check if method is POST
+GET = (req.method === 'GET') ? true : false; //check if method is GET
+
 const server = http.createServer((req, res) => {
 
-  //reads the index.html file and sends it as a response to the client
-  //should return status code based on successful login or not
-  if (req.method == 'GET' && (req.url === '/' || req.url === '/index.html')) {
+  // Handle GET request for login page
+  if (GET && REQ_URL) {
     res.writeHead(200, { 'Content-Type': 'text/html' }); //res head
-    return fs.createReadStream(__dirname + '/login/index.html').pipe(res); //read index.html and pipe to res
+    res.end(fs.readFileSync(__dirname + '/login/index.html'));
   }
   
-  if (req.method === 'POST' && req.url === '/login') {
-    
+  // Handle POST request for login
+  if (POST && REQ_URL) {
     let body = ''; //
     req.on('data', c => body += c); //event listener; appends data to body var
     
     return req.on('end', () => {
       let creds;
-      try { creds = JSON.parse(body); } catch { res.writeHead(400); return res.end('Bad JSON'); }
+
+      try { creds = JSON.parse(body); } 
+      catch { res.writeHead(400); return res.end('Bad JSON'); }
+
       if (creds.username === 'admin' && creds.password === 'password123') {
         const token = jwt.sign({ user: creds.username }, SECRET, { expiresIn: '1h' });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ token }));
+        res.writeHead(200, { 'Content-Type': 'application/json' }); //successful login, return token
+        return res.end(JSON.stringify({ token })); //return token as json
       }
-      res.writeHead(401, { 'Content-Type': 'text/plain' });
-      res.end('Invalid credentials');
+
+      res.writeHead(401, { 'Content-Type': 'text/plain' }); //else, unauthorized
+      res.end('Invalid credentials'); //return invalid credentials
+
     });
 
   };
-
 
   //handles 404 errors
   res.writeHead(404, { 'Content-Type': 'text/plain' });
