@@ -4,9 +4,18 @@
 const http = require('http'); //import http module
 const fs = require('fs'); //read and write files
 const jwt = require('jsonwebtoken'); //json web token for authentication
+const crypto = require('crypto'); //for the RSA keypair and manual verification
 
 const PORT = 3000;
 const SECRET = process.env.SECRET || 'mysecretkey';
+
+// RSA keypair: the server "expects" asymmetric RS256 tokens verified with PUBLIC_KEY.
+// PUBLIC_KEY is served at /public-key (public keys are public by design).
+const { publicKey: PUBLIC_KEY } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+});
 
 // pulls token out of "Authorization: Bearer <token>"
 function getToken(req) {
@@ -48,10 +57,30 @@ const server = http.createServer((req, res) => {
 
     };
 
-    // vulnerability 1: weak password
+    // serve the public key so clients can verify RS256 tokens (it's public)
+    if (req.method === 'GET' && req.url === '/public-key') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        return res.end(PUBLIC_KEY);
+    }
+
+    // vulnerability 1: algorithm confusion (asymmetric expected, symmetric accepted)
     if (req.method === 'GET' && req.url === '/account') {
         try {
-            const p = jwt.verify(getToken(req), SECRET);
+            const [h, pl, sig] = (getToken(req) || '').split('.');
+            const alg = JSON.parse(Buffer.from(h, 'base64url')).alg;
+            const signingInput = h + '.' + pl;
+
+            let valid;
+            if (alg === 'HS256') {
+                // BUG: HMACs with PUBLIC_KEY instead of rejecting a symmetric alg
+                const expect = crypto.createHmac('sha256', PUBLIC_KEY).update(signingInput).digest('base64url');
+                valid = crypto.timingSafeEqual(Buffer.from(expect), Buffer.from(sig));
+            } else { // RS256
+                valid = crypto.createVerify('RSA-SHA256').update(signingInput).verify(PUBLIC_KEY, Buffer.from(sig, 'base64url'));
+            }
+            if (!valid) throw new Error('bad signature');
+
+            const p = JSON.parse(Buffer.from(pl, 'base64url'));
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ message: `Account data for ${p.user}`, role: p.role }));
         } catch { res.writeHead(401); return res.end('Invalid token'); }
