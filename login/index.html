@@ -8,11 +8,19 @@
 <script>
   document.getElementById('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const user = getElementbyId('username').value;
-    const pass = getElementbyId('password').value;
+    const form = e.target;
 
-    if (user === 'admin' && pass === 'password123') { 
-      alert('Login successful!');
+    // send credentials to the server; it checks them and returns a JWT
+    const res = await fetch('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: form.username.value, password: form.password.value })
+    });
+
+    if (res.ok) {
+      const { token } = await res.json();
+      localStorage.setItem('token', token); // save JWT for later requests
+      alert('Login successful!\n\nToken: ' + token);
     } else {
       alert('Invalid credentials. Please try again.');
     }

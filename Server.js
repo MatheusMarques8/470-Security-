@@ -6,15 +6,22 @@ const fs = require('fs'); //read and write files
 const jwt = require('jsonwebtoken'); //json web token for authentication
 
 const PORT = 3000;
-const SECRET = process.env.SECRET || 'mysecretkey'; //secret key
+const SECRET = process.env.SECRET || 'mysecretkey';
+
+// pulls token out of "Authorization: Bearer <token>"
+function getToken(req) {
+    const h = req.headers.authorization || '';
+    return h.startsWith('Bearer ') ? h.slice(7) : null;
+}
 
 //GET, POST, error handling
 const server = http.createServer((req, res) => {
+    res.on('finish', () => console.log(req.method, req.url, res.statusCode)); // log all status codes
 
     // Handle GET request for login page
     if (req.method === 'GET' && (req.url === '/' || req.url === '/login')) {
         res.writeHead(200, { 'Content-Type': 'text/html' }); // res header
-        res.end(fs.readFileSync(__dirname + '/login/index.html')); // "no more data"
+        return res.end(fs.readFileSync(__dirname + '/login/index.html')); // "no more data"
     }
 
     // Handle POST request for login
@@ -28,8 +35,8 @@ const server = http.createServer((req, res) => {
             try { creds = JSON.parse(body); }
             catch { res.writeHead(400); return res.end('Bad JSON'); }
 
-            if (req.url === '/admin' &&creds.password === 'password123') {
-                const token = jwt.sign({ user: creds.username }, SECRET, { expiresIn: '1h' });
+            if (creds.username === 'admin' && creds.password === 'password123') {
+                const token = jwt.sign({ user: creds.username, role: 'user' }, SECRET, { expiresIn: '1h' });
                 res.writeHead(200, { 'Content-Type': 'application/json' }); //successful login, return token
                 return res.end(JSON.stringify({ token })); //return token as json
             }
@@ -40,6 +47,44 @@ const server = http.createServer((req, res) => {
         });
 
     };
+
+    // vulnerability 1: weak password
+    if (req.method === 'GET' && req.url === '/account') {
+        try {
+            const p = jwt.verify(getToken(req), SECRET);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ message: `Account data for ${p.user}`, role: p.role }));
+        } catch { res.writeHead(401); return res.end('Invalid token'); }
+    }
+
+    // vulnerability 2: "alg: none"
+    if (req.method === 'GET' && req.url === '/admin') {
+        try {
+            const token = getToken(req) || '';
+            const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64url'));
+            const key = header.alg === 'none' ? '' : SECRET; // BUG: never trust the client's alg
+
+            const p = jwt.verify(token, key, { algorithms: [header.alg] })
+            if (p.role !== 'admin') {
+                res.writeHead(403);
+                return res.end('Admins only');
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ secret: 'top-secret admin panel' }));
+        } catch {
+            res.writeHead(401); return res.end('Invalid token');
+        }
+    }
+
+    // vulnerability 3: no signature verification
+    if (req.method === 'GET' && req.url === '/profile') {
+        const p = jwt.decode(getToken(req)); // decoding returns without verifying
+        if (!p) { res.writeHead(401); 
+            return res.end('No token'); 
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ user: p.user, role: p.role }));
+    }
 
     //handles 404 errors
     res.writeHead(404, { 'Content-Type': 'text/plain' });
