@@ -6,7 +6,7 @@ const fs = require('fs'); //read and write files
 const jwt = require('jsonwebtoken'); //json web token for authentication
 
 const PORT = 3000;
-const SECRET = process.env.SECRET || 'mysecretkey';
+const SECRET = process.env.SECRET || require('crypto').randomBytes(32).toString('hex');
 const ALGS = ['HS256']; // only accept the algorithm we actually sign with
 
 // pulls token out of "Authorization: Bearer <token>"
