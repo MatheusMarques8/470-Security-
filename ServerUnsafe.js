@@ -7,11 +7,10 @@ const jwt = require('jsonwebtoken'); //json web token for authentication
 const crypto = require('crypto'); //for the RSA keypair and manual verification
 
 const PORT = 3000;
-const SECRET = process.env.SECRET || 'mysecretkey';
 
-// RSA keypair: the server "expects" asymmetric RS256 tokens verified with PUBLIC_KEY.
+// RSA keypair: the server signs tokens with PRIVATE_KEY (RS256) and verifies with PUBLIC_KEY.
 // PUBLIC_KEY is served at /public-key (public keys are public by design).
-const { publicKey: PUBLIC_KEY } = crypto.generateKeyPairSync('rsa', {
+const { publicKey: PUBLIC_KEY, privateKey: PRIVATE_KEY } = crypto.generateKeyPairSync('rsa', {
     modulusLength: 2048,
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
@@ -45,7 +44,7 @@ const server = http.createServer((req, res) => {
             catch { res.writeHead(400); return res.end('Bad JSON'); }
 
             if (creds.username === 'admin' && creds.password === 'password123') {
-                const token = jwt.sign({ user: creds.username, role: 'user' }, SECRET, { expiresIn: '1h' });
+                const token = jwt.sign({ user: creds.username, role: 'user' }, PRIVATE_KEY, { algorithm: 'RS256', expiresIn: '1h' });
                 res.writeHead(200, { 'Content-Type': 'application/json' }); //successful login, return token
                 return res.end(JSON.stringify({ token })); //return token as json
             }
@@ -90,7 +89,7 @@ const server = http.createServer((req, res) => {
         try {
             const token = getToken(req) || '';
             const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64url'));
-            const key = header.alg === 'none' ? '' : SECRET;
+            const key = header.alg === 'none' ? '' : PUBLIC_KEY;
             
             const p = jwt.verify(token, key, { algorithms: [header.alg] })
             if (p.role !== 'admin') {

@@ -4,10 +4,18 @@
 const http = require('http'); //import http module
 const fs = require('fs'); //read and write files
 const jwt = require('jsonwebtoken'); //json web token for authentication
+const crypto = require('crypto'); //for the RSA keypair
 
 const PORT = 3000;
-const SECRET = process.env.SECRET || require('crypto').randomBytes(32).toString('hex');
-const ALGS = ['HS256']; // only accept the algorithm we actually sign with
+
+// RSA keypair
+const { publicKey: PUBLIC_KEY, privateKey: PRIVATE_KEY } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+});
+
+const ALGS = ['RS256'];
 
 // pulls token out of "Authorization: Bearer <token>"
 function getToken(req) {
@@ -37,7 +45,7 @@ const server = http.createServer((req, res) => {
             catch { res.writeHead(400); return res.end('Bad JSON'); }
 
             if (creds.username === 'admin' && creds.password === 'password123') {
-                const token = jwt.sign({ user: creds.username, role: 'user' }, SECRET, { expiresIn: '1h' });
+                const token = jwt.sign({ user: creds.username, role: 'user' }, PRIVATE_KEY, { algorithm: 'RS256', expiresIn: '1h' });
                 res.writeHead(200, { 'Content-Type': 'application/json' }); //successful login, return token
                 return res.end(JSON.stringify({ token })); //return token as json
             }
@@ -49,19 +57,26 @@ const server = http.createServer((req, res) => {
 
     };
 
-    // FIX 1: verify with our own key and a pinned algorithm (no algorithm confusion)
+    // serve the public key so clients can verify RS256 tokens (it's public)
+    if (req.method === 'GET' && req.url === '/public-key') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        return res.end(PUBLIC_KEY);
+    }
+
+    // FIX 1: no algorithm confusion — verify with the public key, pinned to RS256.
+    // An HS256 token forged from the public key is rejected (HS256 not allowed).
     if (req.method === 'GET' && req.url === '/account') {
         try {
-            const p = jwt.verify(getToken(req), SECRET, { algorithms: ALGS });
+            const p = jwt.verify(getToken(req), PUBLIC_KEY, { algorithms: ALGS });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ message: `Account data for ${p.user}`, role: p.role }));
         } catch { res.writeHead(401); return res.end('Invalid token'); }
     }
 
-    // FIX 2: pin the algorithm so "alg: none" (or any other) is rejected
+    // FIX 2: "alg: none" is rejected because only RS256 is allowed.
     if (req.method === 'GET' && req.url === '/admin') {
         try {
-            const p = jwt.verify(getToken(req), SECRET, { algorithms: ALGS });
+            const p = jwt.verify(getToken(req), PUBLIC_KEY, { algorithms: ALGS });
             if (p.role !== 'admin') {
                 res.writeHead(403);
                 return res.end('Admins only');
@@ -73,10 +88,10 @@ const server = http.createServer((req, res) => {
         }
     }
 
-    // FIX 3: verify the signature instead of blindly decoding
+    // FIX 3: verify the signature instead of blindly decoding — a tampered payload fails.
     if (req.method === 'GET' && req.url === '/profile') {
         try {
-            const p = jwt.verify(getToken(req), SECRET, { algorithms: ALGS });
+            const p = jwt.verify(getToken(req), PUBLIC_KEY, { algorithms: ALGS });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ user: p.user, role: p.role }));
         } catch { res.writeHead(401); return res.end('Invalid token'); }
