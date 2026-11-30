@@ -90,8 +90,8 @@ const server = http.createServer((req, res) => {
         try {
             const token = getToken(req) || '';
             const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64url'));
-            const key = header.alg === 'none' ? '' : SECRET; // BUG: never trust the client's alg
-
+            const key = header.alg === 'none' ? '' : SECRET;
+            
             const p = jwt.verify(token, key, { algorithms: [header.alg] })
             if (p.role !== 'admin') {
                 res.writeHead(403);
