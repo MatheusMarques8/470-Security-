@@ -63,8 +63,7 @@ const server = http.createServer((req, res) => {
         return res.end(PUBLIC_KEY);
     }
 
-    // FIX 1: no algorithm confusion — verify with the public key, pinned to RS256.
-    // An HS256 token forged from the public key is rejected (HS256 not allowed).
+    // fix 1
     if (req.method === 'GET' && req.url === '/account') {
         try {
             const p = jwt.verify(getToken(req), PUBLIC_KEY, { algorithms: ALGS });
@@ -73,7 +72,7 @@ const server = http.createServer((req, res) => {
         } catch { res.writeHead(401); return res.end('Invalid token'); }
     }
 
-    // FIX 2: "alg: none" is rejected because only RS256 is allowed.
+    // fix 2
     if (req.method === 'GET' && req.url === '/admin') {
         try {
             const p = jwt.verify(getToken(req), PUBLIC_KEY, { algorithms: ALGS });
@@ -88,7 +87,7 @@ const server = http.createServer((req, res) => {
         }
     }
 
-    // FIX 3: verify the signature instead of blindly decoding — a tampered payload fails.
+    // fix 3
     if (req.method === 'GET' && req.url === '/profile') {
         try {
             const p = jwt.verify(getToken(req), PUBLIC_KEY, { algorithms: ALGS });
