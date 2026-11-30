@@ -4,18 +4,10 @@
 const http = require('http'); //import http module
 const fs = require('fs'); //read and write files
 const jwt = require('jsonwebtoken'); //json web token for authentication
-const crypto = require('crypto'); //for the RSA keypair and manual verification
 
 const PORT = 3000;
 const SECRET = process.env.SECRET || 'mysecretkey';
-
-// RSA keypair: the server "expects" asymmetric RS256 tokens verified with PUBLIC_KEY.
-// PUBLIC_KEY is served at /public-key (public keys are public by design).
-const { publicKey: PUBLIC_KEY } = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-});
+const ALGS = ['HS256']; // only accept the algorithm we actually sign with
 
 // pulls token out of "Authorization: Bearer <token>"
 function getToken(req) {
@@ -57,43 +49,19 @@ const server = http.createServer((req, res) => {
 
     };
 
-    // serve the public key so clients can verify RS256 tokens (it's public)
-    if (req.method === 'GET' && req.url === '/public-key') {
-        res.writeHead(200, { 'Content-Type': 'text/plain' });
-        return res.end(PUBLIC_KEY);
-    }
-
-    // vulnerability 1: algorithm confusion (asymmetric expected, symmetric accepted)
+    // FIX 1: verify with our own key and a pinned algorithm (no algorithm confusion)
     if (req.method === 'GET' && req.url === '/account') {
         try {
-            const [h, pl, sig] = (getToken(req) || '').split('.');
-            const alg = JSON.parse(Buffer.from(h, 'base64url')).alg;
-            const signingInput = h + '.' + pl;
-
-            let valid;
-            if (alg === 'HS256') {
-                // BUG: HMACs with PUBLIC_KEY instead of rejecting a symmetric alg
-                const expect = crypto.createHmac('sha256', PUBLIC_KEY).update(signingInput).digest('base64url');
-                valid = crypto.timingSafeEqual(Buffer.from(expect), Buffer.from(sig));
-            } else { // RS256
-                valid = crypto.createVerify('RSA-SHA256').update(signingInput).verify(PUBLIC_KEY, Buffer.from(sig, 'base64url'));
-            }
-            if (!valid) throw new Error('bad signature');
-
-            const p = JSON.parse(Buffer.from(pl, 'base64url'));
+            const p = jwt.verify(getToken(req), SECRET, { algorithms: ALGS });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ message: `Account data for ${p.user}`, role: p.role }));
         } catch { res.writeHead(401); return res.end('Invalid token'); }
     }
 
-    // vulnerability 2: "alg: none"
+    // FIX 2: pin the algorithm so "alg: none" (or any other) is rejected
     if (req.method === 'GET' && req.url === '/admin') {
         try {
-            const token = getToken(req) || '';
-            const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64url'));
-            const key = header.alg === 'none' ? '' : SECRET; // BUG: never trust the client's alg
-
-            const p = jwt.verify(token, key, { algorithms: [header.alg] })
+            const p = jwt.verify(getToken(req), SECRET, { algorithms: ALGS });
             if (p.role !== 'admin') {
                 res.writeHead(403);
                 return res.end('Admins only');
@@ -105,14 +73,13 @@ const server = http.createServer((req, res) => {
         }
     }
 
-    // vulnerability 3: no signature verification
+    // FIX 3: verify the signature instead of blindly decoding
     if (req.method === 'GET' && req.url === '/profile') {
-        const p = jwt.decode(getToken(req)); // decoding returns without verifying
-        if (!p) { res.writeHead(401); 
-            return res.end('No token'); 
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ user: p.user, role: p.role }));
+        try {
+            const p = jwt.verify(getToken(req), SECRET, { algorithms: ALGS });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ user: p.user, role: p.role }));
+        } catch { res.writeHead(401); return res.end('Invalid token'); }
     }
 
     //handles 404 errors
